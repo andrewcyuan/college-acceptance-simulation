@@ -1,12 +1,12 @@
-
-    
-    
+from classes import *
 
 def main():
     
-    
-    
-    print("Hello from college-acceptance-simulation!")
+    setup(
+        num_colleges=10,
+        num_students=200
+    )
+    print("Setup complete")
 
 
 if __name__ == "__main__":

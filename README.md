@@ -6,3 +6,5 @@ Simulating the production of stable matchings between colleges and students usin
 - Each student only has one race
 - Majors are simplified to five
 - All colleges offer all majors
+- Roughly 250 student applicants for each college
+- College ranking does not correlate with any other attribute
