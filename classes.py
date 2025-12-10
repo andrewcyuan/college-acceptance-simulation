@@ -8,10 +8,11 @@ def generate_ability_to_pay():
     return random.randint(0, 100)
 
 def generate_tuition():
-    return random.randint(15, 90)
+    return random.randint(20, 90)
 
 def generate_capacity():
-    return random.randint(20, 50)
+    # return random.randint(20, 30)
+    return 20
 
 class CollegeRequirements(BaseModel):
     finaid_dollars: int
@@ -58,15 +59,23 @@ class Student(BaseModel):
     ability_to_pay: int = Field(default_factory=generate_ability_to_pay)
     college_ranking: List[UUID]
     
+    def __hash__(self) -> int:
+        return hash(self.id)
+    
+    def __eq__(self, other) -> bool:
+        if isinstance(other, Student):
+            return self.id == other.id
+        return NotImplemented
+    
 def create_students(num_students: int, colleges: List[College]) -> List[Student]:
     rand_races = random.choices(
-        population=APPLICANT_RACE_DISTRIBUTION.keys(), 
-        weights=APPLICANT_RACE_DISTRIBUTION.values(),
+        population=list[Race](APPLICANT_RACE_DISTRIBUTION.keys()), 
+        weights=list[float](APPLICANT_RACE_DISTRIBUTION.values()),
         k=num_students
     )
     rand_majors = random.choices(
-        population=APPLICANT_MAJOR_DISTRIBUTION.keys(),
-        weights=APPLICANT_MAJOR_DISTRIBUTION.values(),
+        population=list[Major](APPLICANT_MAJOR_DISTRIBUTION.keys()),
+        weights=list[float](APPLICANT_MAJOR_DISTRIBUTION.values()),
         k=num_students
     )
     
@@ -88,6 +97,12 @@ def create_students(num_students: int, colleges: List[College]) -> List[Student]
 def setup(num_colleges, num_students):
     colleges = [College(usnw_ranking=i) for i in range(1, num_colleges+1)]
     students = create_students(num_students=num_students, colleges=colleges)
+    
+    s = students.copy()
+    
+    for c in colleges:
+        random.shuffle(s)
+        c.student_ranking = [student.id for student in s]
     
     return colleges, students
     

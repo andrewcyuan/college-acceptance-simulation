@@ -8,3 +8,4 @@ Simulating the production of stable matchings between colleges and students usin
 - All colleges offer all majors
 - Roughly 250 student applicants for each college
 - College ranking does not correlate with any other attribute
+- Students and colleges randomly rank each other
