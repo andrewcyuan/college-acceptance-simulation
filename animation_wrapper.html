@@ -30,14 +30,11 @@
         width: 120px;
         padding: 6px 8px;
       }
-      .controls input[type="range"] {
-        width: min(520px, 60vw);
-      }
       .hint {
         color: rgba(0,0,0,0.65);
         font-size: 12px;
       }
-      #stepLabel {
+      #seedLabel {
         font-variant-numeric: tabular-nums;
         color: rgba(0,0,0,0.75);
       }
@@ -45,22 +42,20 @@
   </head>
   <body>
     <div class="controls">
-      <button id="playBtn" type="button">Play</button>
-      <button id="pauseBtn" type="button">Pause</button>
-      <button id="restartBtn" type="button">Restart</button>
+      <button id="restartBtn" type="button">Restart (New Seed)</button>
 
       <label>
-        Speed (ms/step)
-        <input id="speedMs" type="number" min="0" max="20000" step="50" value="{{INITIAL_SPEED_MS}}"/>
+        Frame Duration (ms)
+        <input id="frameDuration" type="number" min="100" max="10000" step="50" value="{{INITIAL_SPEED_MS}}"/>
       </label>
 
       <label>
-        Step
-        <input id="stepRange" type="range" min="0" max="0" step="1" value="0"/>
+        Transition Duration (ms)
+        <input id="transitionDuration" type="number" min="50" max="5000" step="50" value="350"/>
       </label>
 
-      <span id="stepLabel" class="hint"></span>
-      <span class="hint">Tip: speed controls motion duration. Restart returns to step 0.</span>
+      <span id="seedLabel" class="hint"></span>
+      <span class="hint">Use Plotly's Play/Pause below. Change durations then Restart to apply.</span>
     </div>
 
     <div id="{{PLOT_DIV_ID}}"></div>
@@ -76,16 +71,11 @@
         const MAJOR_DIST = {{MAJOR_DIST_JSON}};
 
         const gd = document.getElementById(PLOT_DIV_ID);
-        const playBtn = document.getElementById("playBtn");
-        const pauseBtn = document.getElementById("pauseBtn");
         const restartBtn = document.getElementById("restartBtn");
-        const speedInput = document.getElementById("speedMs");
-        const stepRange = document.getElementById("stepRange");
-        const stepLabel = document.getElementById("stepLabel");
+        const frameDurationInput = document.getElementById("frameDuration");
+        const transitionDurationInput = document.getElementById("transitionDuration");
+        const seedLabel = document.getElementById("seedLabel");
 
-        let isPlaying = false;
-        let currentIndex = 0;
-        let FRAME_NAMES = [];
         let seed = 0;
 
         function clampInt(v, lo, hi) {
@@ -94,33 +84,12 @@
           return Math.max(lo, Math.min(hi, n));
         }
 
-        function getSpeedMs() {
-          const ms = clampInt(speedInput.value, 0, 20000);
-          speedInput.value = ms;
-          return ms;
+        function getFrameDuration() {
+          return clampInt(frameDurationInput.value, 100, 10000);
         }
 
-        function setStepUI(i) {
-          currentIndex = i;
-          stepRange.value = String(i);
-          const name = FRAME_NAMES[i] || "";
-          stepLabel.textContent = `Seed ${seed} | Step ${i + 1}/${FRAME_NAMES.length} (${name})`;
-        }
-
-        async function animateToIndex(i, transitionMs, frameMs) {
-          if (!window.Plotly) return;
-          if (!FRAME_NAMES.length) return;
-          const name = FRAME_NAMES[i];
-          await window.Plotly.animate(
-            gd,
-            [name],
-            {
-              mode: "immediate",
-              transition: { duration: transitionMs, easing: "linear" },
-              frame: { duration: frameMs, redraw: true }
-            }
-          );
-          setStepUI(i);
+        function getTransitionDuration() {
+          return clampInt(transitionDurationInput.value, 50, 5000);
         }
 
         // Seeded RNG: mulberry32
@@ -198,7 +167,6 @@
             const proposals = Array.from({ length: colleges.length }, () => []);
             const acceptedBefore = accepted.map((a) => a.slice());
 
-            // proposals
             for (const sid of Array.from(remaining)) {
               const idx = nextIdx[sid];
               if (idx < 0) {
@@ -216,7 +184,6 @@
 
             const rejectedAll = [];
 
-            // decisions
             for (let co = 0; co < colleges.length; co++) {
               if (proposals[co].length === 0) continue;
               const allCandidates = accepted[co].concat(proposals[co]);
@@ -264,7 +231,7 @@
 
         function buildFrames(students, colleges, steps) {
           const studentIds = students.map((s) => s.id);
-          const groupCount = 1 + colleges.length; // 0=pool, 1..=colleges
+          const groupCount = 1 + colleges.length;
 
           const colors = {
             accepted: "#2ca02c",
@@ -274,7 +241,6 @@
           };
 
           const frames = [];
-          const names = [];
 
           function acceptedToGroup(acceptedArr) {
             const g = new Array(NUM_STUDENTS).fill(0);
@@ -296,15 +262,12 @@
               }
             }
             const posA = framePositions(studentIds, baseGroup, groupCount);
-            const nameA = `r${step.round}_propose`;
-            names.push(nameA);
             frames.push({
-              name: nameA,
+              name: `r${step.round}_propose`,
               data: [{
                 x: posA.x,
                 y: posA.y,
-                marker: { color: statusA.map((s) => colors[s]) },
-                customdata: statusA
+                "marker.color": statusA.map((s) => colors[s])
               }],
               layout: { title: `Round ${step.round}: proposals` }
             });
@@ -318,42 +281,36 @@
               statusB[sid] = "rejected";
             }
             const posB = framePositions(studentIds, groupB, groupCount);
-            const nameB = `r${step.round}_decide`;
-            names.push(nameB);
             frames.push({
-              name: nameB,
+              name: `r${step.round}_decide`,
               data: [{
                 x: posB.x,
                 y: posB.y,
-                marker: { color: statusB.map((s) => colors[s]) },
-                customdata: statusB
+                "marker.color": statusB.map((s) => colors[s])
               }],
               layout: { title: `Round ${step.round}: decisions` }
             });
           }
 
-          return { frames, names };
+          return frames;
         }
 
-        async function renderNewSimulation() {
+        function renderNewSimulation() {
           if (!window.Plotly) return;
+
           seed = (Date.now() >>> 0);
+          seedLabel.textContent = `Seed: ${seed}`;
+
           const rng = mulberry32(seed);
           const { students, colleges } = buildSetup(rng);
           const steps = deferredAcceptanceSteps(students, colleges);
-          const { frames, names } = buildFrames(students, colleges, steps);
+          const frames = buildFrames(students, colleges, steps);
 
-          FRAME_NAMES = names;
-          stepRange.max = String(Math.max(0, FRAME_NAMES.length - 1));
+          const frameDuration = getFrameDuration();
+          const transitionDuration = getTransitionDuration();
 
           const xTickText = ["Pool"].concat(colleges.map((c) => `College ${c.usnw_ranking}`));
           const xTickVals = xTickText.map((_, i) => i);
-
-          // Initial trace from first frame (or empty fallback)
-          const first = frames[0];
-          const initX = first ? first.data[0].x : new Array(NUM_STUDENTS).fill(0);
-          const initY = first ? first.data[0].y : new Array(NUM_STUDENTS).fill(0);
-          const initStatus = first ? first.data[0].customdata : new Array(NUM_STUDENTS).fill("pool");
 
           const colors = {
             accepted: "#2ca02c",
@@ -362,88 +319,107 @@
             pool: "#7f7f7f"
           };
 
+          // Initial positions: all in pool
+          const initX = new Array(NUM_STUDENTS).fill(0);
+          const initY = Array.from({ length: NUM_STUDENTS }, (_, i) => (i + 0.5) / NUM_STUDENTS);
+          const initStatus = new Array(NUM_STUDENTS).fill("pool");
+
           const data = [{
             type: "scatter",
             mode: "markers",
             x: initX,
             y: initY,
             marker: { size: 10, opacity: 0.9, color: initStatus.map((s) => colors[s]) },
-            customdata: initStatus,
-            hovertemplate: "<b>Student %{pointIndex}</b><br>Status: %{customdata}<extra></extra>"
+            hovertemplate: "<b>Student %{pointNumber}</b><extra></extra>"
           }];
 
+          // Build slider steps matching the Python version's structure
+          const sliderSteps = frames.map((f) => ({
+            method: "animate",
+            label: f.name,
+            args: [
+              [f.name],
+              {
+                mode: "immediate",
+                frame: { duration: frameDuration, redraw: true },
+                transition: { duration: transitionDuration }
+              }
+            ]
+          }));
+
           const layout = {
-            title: first ? first.layout.title : "Deferred Acceptance",
+            title: "Deferred Acceptance: Start",
             showlegend: false,
-            xaxis: { tickmode: "array", tickvals: xTickVals, ticktext: xTickText, range: [-0.5, xTickText.length - 0.5], fixedrange: true },
+            xaxis: {
+              tickmode: "array",
+              tickvals: xTickVals,
+              ticktext: xTickText,
+              range: [-0.5, xTickText.length - 0.5],
+              fixedrange: true
+            },
             yaxis: { range: [-0.02, 1.02], showticklabels: false, fixedrange: true },
-            margin: { t: 60, r: 20, b: 40, l: 40 }
+            margin: { t: 60, r: 20, b: 40, l: 40 },
+            updatemenus: [{
+              type: "buttons",
+              direction: "left",
+              x: 0.0,
+              y: 1.15,
+              xanchor: "left",
+              yanchor: "top",
+              buttons: [
+                {
+                  label: "Play",
+                  method: "animate",
+                  args: [
+                    null,
+                    {
+                      frame: { duration: frameDuration, redraw: true },
+                      transition: { duration: transitionDuration },
+                      fromcurrent: true
+                    }
+                  ]
+                },
+                {
+                  label: "Pause",
+                  method: "animate",
+                  args: [
+                    [null],
+                    {
+                      frame: { duration: 0, redraw: false },
+                      mode: "immediate",
+                      transition: { duration: 0 }
+                    }
+                  ]
+                }
+              ]
+            }],
+            sliders: [{
+              active: 0,
+              x: 0.0,
+              y: 0,
+              xanchor: "left",
+              yanchor: "top",
+              len: 1.0,
+              pad: { t: 50, b: 10 },
+              currentvalue: { prefix: "Step: " },
+              steps: sliderSteps
+            }]
           };
 
-          await window.Plotly.newPlot(gd, data, layout, { displayModeBar: true, responsive: true });
-          await window.Plotly.addFrames(gd, frames);
-          await animateToIndex(0, 0, 0);
+          window.Plotly.newPlot(gd, data, layout, { displayModeBar: true, responsive: true })
+            .then(() => window.Plotly.addFrames(gd, frames));
         }
 
-        function playLoop() {
-          if (isPlaying) return;
-          isPlaying = true;
-
-          // Drive the animation off a timer rather than awaiting Plotly's promise.
-          // In some Plotly builds the returned promise resolves immediately (queuing animations),
-          // which makes a tight async loop race to the end.
-          const tick = () => {
-            if (!isPlaying) return;
-            if (currentIndex >= FRAME_NAMES.length - 1) {
-              isPlaying = false;
-              return;
-            }
-
-            const next = currentIndex + 1;
-            const speedMs = getSpeedMs();
-
-            // Treat speed as time spent moving (transition). No extra pause by default.
-            const transitionMs = speedMs;
-            const frameMs = 0;
-
-            void animateToIndex(next, transitionMs, frameMs);
-            setTimeout(tick, Math.max(0, speedMs));
-          };
-
-          tick();
-        }
-
-        function pause() {
-          isPlaying = false;
-        }
-
-        async function restart() {
-          // Full restart: regenerate the randomized setup AND reset animation.
-          isPlaying = false;
-          await renderNewSimulation();
-        }
-
-        // Slider: jump immediately to a step
-        stepRange.addEventListener("input", async () => {
-          const i = clampInt(stepRange.value, 0, FRAME_NAMES.length - 1);
-          isPlaying = false;
-          await animateToIndex(i, 0, 0);
-        });
-
-        playBtn.addEventListener("click", () => { void playLoop(); });
-        pauseBtn.addEventListener("click", pause);
-        restartBtn.addEventListener("click", () => { void restart(); });
+        restartBtn.addEventListener("click", renderNewSimulation);
 
         // Initialize once plotly.js is ready.
         const t = setInterval(() => {
           if (window.Plotly) {
             clearInterval(t);
-            void renderNewSimulation();
+            renderNewSimulation();
           }
         }, 50);
       })();
     </script>
   </body>
 </html>
-
-
