@@ -55,7 +55,7 @@
       </label>
 
       <span id="seedLabel" class="hint"></span>
-      <span class="hint">Use Plotly's Play/Pause below. Change durations then Restart to apply.</span>
+      <span class="hint">Use Plotly's Play/Pause below. Duration changes apply immediately.</span>
     </div>
 
     <div id="da_anim"></div>
@@ -411,6 +411,34 @@
         }
 
         restartBtn.addEventListener("click", renderNewSimulation);
+
+        // Dynamically update animation speeds without regenerating
+        function updateAnimationSpeeds() {
+          if (!window.Plotly || !gd || !gd.layout) return;
+
+          const frameDuration = getFrameDuration();
+          const transitionDuration = getTransitionDuration();
+
+          // Update Play button args
+          const playBtnArgs = {
+            "updatemenus[0].buttons[0].args[1].frame.duration": frameDuration,
+            "updatemenus[0].buttons[0].args[1].transition.duration": transitionDuration
+          };
+
+          // Update all slider step args
+          const sliderSteps = gd.layout.sliders?.[0]?.steps;
+          if (sliderSteps) {
+            for (let i = 0; i < sliderSteps.length; i++) {
+              playBtnArgs[`sliders[0].steps[${i}].args[1].frame.duration`] = frameDuration;
+              playBtnArgs[`sliders[0].steps[${i}].args[1].transition.duration`] = transitionDuration;
+            }
+          }
+
+          window.Plotly.relayout(gd, playBtnArgs);
+        }
+
+        frameDurationInput.addEventListener("change", updateAnimationSpeeds);
+        transitionDurationInput.addEventListener("change", updateAnimationSpeeds);
 
         // Initialize once plotly.js is ready.
         const t = setInterval(() => {
