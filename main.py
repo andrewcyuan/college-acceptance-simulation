@@ -182,29 +182,26 @@ def main():
     parser = argparse.ArgumentParser(description="College acceptance simulation")
     parser.add_argument("--visualize", action="store_true", help="Write a Plotly HTML animation of deferred acceptance.")
     parser.add_argument("--num-colleges", type=int, default=5)
-    parser.add_argument("--num-students", type=int, default=150)
+    parser.add_argument("--num-students", type=int, default=100)
     parser.add_argument("--out", type=str, default="deferred_acceptance_animation.html")
     args = parser.parse_args()
+
+    if args.visualize:
+        print("Writing animation HTML…")
+        from viz import write_deferred_acceptance_animation_html
+
+        out_path = write_deferred_acceptance_animation_html(
+            num_colleges=args.num_colleges,
+            num_students=args.num_students,
+            output_path=args.out,
+        )
+        print(f"Wrote: {out_path}")
+        return
 
     colleges, students = setup(
         num_colleges=args.num_colleges,
         num_students=args.num_students
     )
-    
-
-    if args.visualize:
-        print("Running algorithm + writing animation HTML…")
-        from viz import write_deferred_acceptance_animation_html
-
-        rounds = list(deferred_acceptance_students_steps(stu=students, colleges=colleges))
-        out_path = write_deferred_acceptance_animation_html(
-            students=students,
-            colleges=colleges,
-            rounds=rounds,
-            output_path=args.out,
-        )
-        print(f"Wrote: {out_path}")
-        return
 
     print("Running algorithm")
     results = deferred_acceptance_students(stu=students, colleges=colleges)

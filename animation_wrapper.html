@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title>Deferred Acceptance Animation</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
+      .controls {
+        padding: 10px 14px;
+        border-bottom: 1px solid rgba(0,0,0,0.12);
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .controls button {
+        padding: 6px 10px;
+        cursor: pointer;
+      }
+      .controls label {
+        display: inline-flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .controls input[type="number"] {
+        width: 120px;
+        padding: 6px 8px;
+      }
+      .controls input[type="range"] {
+        width: min(520px, 60vw);
+      }
+      .hint {
+        color: rgba(0,0,0,0.65);
+        font-size: 12px;
+      }
+      #stepLabel {
+        font-variant-numeric: tabular-nums;
+        color: rgba(0,0,0,0.75);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="controls">
+      <button id="playBtn" type="button">Play</button>
+      <button id="pauseBtn" type="button">Pause</button>
+      <button id="restartBtn" type="button">Restart</button>
+
+      <label>
+        Speed (ms/step)
+        <input id="speedMs" type="number" min="0" max="20000" step="50" value="{{INITIAL_SPEED_MS}}"/>
+      </label>
+
+      <label>
+        Step
+        <input id="stepRange" type="range" min="0" max="0" step="1" value="0"/>
+      </label>
+
+      <span id="stepLabel" class="hint"></span>
+      <span class="hint">Tip: speed controls motion duration. Restart returns to step 0.</span>
+    </div>
+
+    <div id="{{PLOT_DIV_ID}}"></div>
+    <script src="{{PLOTLY_CDN}}"></script>
+
+    <script>
+      (function() {
+        const PLOT_DIV_ID = "{{PLOT_DIV_ID}}";
+        const NUM_COLLEGES = {{NUM_COLLEGES}};
+        const NUM_STUDENTS = {{NUM_STUDENTS}};
+        const CAPACITY = {{CAPACITY}};
+        const RACE_DIST = {{RACE_DIST_JSON}};
+        const MAJOR_DIST = {{MAJOR_DIST_JSON}};
+
+        const gd = document.getElementById(PLOT_DIV_ID);
+        const playBtn = document.getElementById("playBtn");
+        const pauseBtn = document.getElementById("pauseBtn");
+        const restartBtn = document.getElementById("restartBtn");
+        const speedInput = document.getElementById("speedMs");
+        const stepRange = document.getElementById("stepRange");
+        const stepLabel = document.getElementById("stepLabel");
+
+        let isPlaying = false;
+        let currentIndex = 0;
+        let FRAME_NAMES = [];
+        let seed = 0;
+
+        function clampInt(v, lo, hi) {
+          const n = parseInt(v, 10);
+          if (Number.isNaN(n)) return lo;
+          return Math.max(lo, Math.min(hi, n));
+        }
+
+        function getSpeedMs() {
+          const ms = clampInt(speedInput.value, 0, 20000);
+          speedInput.value = ms;
+          return ms;
+        }
+
+        function setStepUI(i) {
+          currentIndex = i;
+          stepRange.value = String(i);
+          const name = FRAME_NAMES[i] || "";
+          stepLabel.textContent = `Seed ${seed} | Step ${i + 1}/${FRAME_NAMES.length} (${name})`;
+        }
+
+        async function animateToIndex(i, transitionMs, frameMs) {
+          if (!window.Plotly) return;
+          if (!FRAME_NAMES.length) return;
+          const name = FRAME_NAMES[i];
+          await window.Plotly.animate(
+            gd,
+            [name],
+            {
+              mode: "immediate",
+              transition: { duration: transitionMs, easing: "linear" },
+              frame: { duration: frameMs, redraw: true }
+            }
+          );
+          setStepUI(i);
+        }
+
+        // Seeded RNG: mulberry32
+        function mulberry32(a) {
+          return function() {
+            let t = a += 0x6D2B79F5;
+            t = Math.imul(t ^ (t >>> 15), t | 1);
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+          };
+        }
+
+        function shuffle(arr, rng) {
+          for (let i = arr.length - 1; i > 0; i--) {
+            const j = Math.floor(rng() * (i + 1));
+            [arr[i], arr[j]] = [arr[j], arr[i]];
+          }
+          return arr;
+        }
+
+        function weightedChoice(dist, rng) {
+          const entries = Object.entries(dist);
+          let total = 0;
+          for (const [, w] of entries) total += w;
+          let r = rng() * total;
+          for (const [k, w] of entries) {
+            r -= w;
+            if (r <= 0) return k;
+          }
+          return entries[entries.length - 1][0];
+        }
+
+        function buildSetup(rng) {
+          const studentIds = Array.from({ length: NUM_STUDENTS }, (_, i) => i);
+          const collegeIds = Array.from({ length: NUM_COLLEGES }, (_, i) => i);
+
+          const students = studentIds.map((sid) => {
+            const prefs = shuffle(collegeIds.slice(), rng);
+            return {
+              id: sid,
+              race: weightedChoice(RACE_DIST, rng),
+              major: weightedChoice(MAJOR_DIST, rng),
+              ability_to_pay: Math.floor(rng() * 101),
+              prefs
+            };
+          });
+
+          const colleges = collegeIds.map((cid) => {
+            const ranking = shuffle(studentIds.slice(), rng);
+            const rankMap = {};
+            for (let i = 0; i < ranking.length; i++) rankMap[ranking[i]] = i;
+            return {
+              id: cid,
+              usnw_ranking: cid + 1,
+              capacity: CAPACITY,
+              ranking,
+              rankMap
+            };
+          });
+
+          return { students, colleges };
+        }
+
+        function deferredAcceptanceSteps(students, colleges) {
+          const accepted = Array.from({ length: colleges.length }, () => []);
+          const remaining = new Set(students.map((s) => s.id));
+
+          const prefs = students.map((s) => s.prefs.slice());
+          const nextIdx = prefs.map((p) => p.length - 1);
+
+          const steps = [];
+          let round = 0;
+
+          while (remaining.size > 0) {
+            const proposals = Array.from({ length: colleges.length }, () => []);
+            const acceptedBefore = accepted.map((a) => a.slice());
+
+            // proposals
+            for (const sid of Array.from(remaining)) {
+              const idx = nextIdx[sid];
+              if (idx < 0) {
+                remaining.delete(sid);
+                continue;
+              }
+              const co = prefs[sid][idx];
+              nextIdx[sid] = idx - 1;
+              proposals[co].push(sid);
+            }
+
+            let total = 0;
+            for (const arr of proposals) total += arr.length;
+            if (total === 0) break;
+
+            const rejectedAll = [];
+
+            // decisions
+            for (let co = 0; co < colleges.length; co++) {
+              if (proposals[co].length === 0) continue;
+              const allCandidates = accepted[co].concat(proposals[co]);
+              allCandidates.sort((a, b) => colleges[co].rankMap[a] - colleges[co].rankMap[b]);
+              const newAccepted = allCandidates.slice(0, colleges[co].capacity);
+              const acceptedSet = new Set(newAccepted);
+
+              const rejected = accepted[co].filter((sid) => !acceptedSet.has(sid));
+              for (const sid of rejected) {
+                remaining.add(sid);
+                rejectedAll.push(sid);
+              }
+              for (const sid of newAccepted) remaining.delete(sid);
+              accepted[co] = newAccepted;
+            }
+
+            const acceptedAfter = accepted.map((a) => a.slice());
+            round += 1;
+            steps.push({ round, proposals, acceptedBefore, acceptedAfter, rejectedAll });
+          }
+
+          return steps;
+        }
+
+        function framePositions(studentIds, groupForStudent, groupCount) {
+          const groupToStudents = Array.from({ length: groupCount }, () => []);
+          for (const sid of studentIds) {
+            groupToStudents[groupForStudent[sid]].push(sid);
+          }
+          for (const g of groupToStudents) g.sort((a, b) => a - b);
+
+          const x = new Array(studentIds.length);
+          const y = new Array(studentIds.length);
+          for (let gi = 0; gi < groupCount; gi++) {
+            const sids = groupToStudents[gi];
+            const n = Math.max(1, sids.length);
+            for (let j = 0; j < sids.length; j++) {
+              const sid = sids[j];
+              x[sid] = gi;
+              y[sid] = (j + 0.5) / n;
+            }
+          }
+          return { x, y };
+        }
+
+        function buildFrames(students, colleges, steps) {
+          const studentIds = students.map((s) => s.id);
+          const groupCount = 1 + colleges.length; // 0=pool, 1..=colleges
+
+          const colors = {
+            accepted: "#2ca02c",
+            proposing: "#1f77b4",
+            rejected: "#d62728",
+            pool: "#7f7f7f"
+          };
+
+          const frames = [];
+          const names = [];
+
+          function acceptedToGroup(acceptedArr) {
+            const g = new Array(NUM_STUDENTS).fill(0);
+            for (let co = 0; co < acceptedArr.length; co++) {
+              for (const sid of acceptedArr[co]) g[sid] = co + 1;
+            }
+            return g;
+          }
+
+          for (const step of steps) {
+            // proposals frame
+            const baseGroup = acceptedToGroup(step.acceptedBefore);
+            const statusA = new Array(NUM_STUDENTS).fill("pool");
+            for (let sid = 0; sid < NUM_STUDENTS; sid++) if (baseGroup[sid] !== 0) statusA[sid] = "accepted";
+            for (let co = 0; co < colleges.length; co++) {
+              for (const sid of step.proposals[co]) {
+                baseGroup[sid] = co + 1;
+                statusA[sid] = "proposing";
+              }
+            }
+            const posA = framePositions(studentIds, baseGroup, groupCount);
+            const nameA = `r${step.round}_propose`;
+            names.push(nameA);
+            frames.push({
+              name: nameA,
+              data: [{
+                x: posA.x,
+                y: posA.y,
+                marker: { color: statusA.map((s) => colors[s]) },
+                customdata: statusA
+              }],
+              layout: { title: `Round ${step.round}: proposals` }
+            });
+
+            // decisions frame
+            const groupB = acceptedToGroup(step.acceptedAfter);
+            const statusB = new Array(NUM_STUDENTS).fill("pool");
+            for (let sid = 0; sid < NUM_STUDENTS; sid++) if (groupB[sid] !== 0) statusB[sid] = "accepted";
+            for (const sid of step.rejectedAll) {
+              groupB[sid] = 0;
+              statusB[sid] = "rejected";
+            }
+            const posB = framePositions(studentIds, groupB, groupCount);
+            const nameB = `r${step.round}_decide`;
+            names.push(nameB);
+            frames.push({
+              name: nameB,
+              data: [{
+                x: posB.x,
+                y: posB.y,
+                marker: { color: statusB.map((s) => colors[s]) },
+                customdata: statusB
+              }],
+              layout: { title: `Round ${step.round}: decisions` }
+            });
+          }
+
+          return { frames, names };
+        }
+
+        async function renderNewSimulation() {
+          if (!window.Plotly) return;
+          seed = (Date.now() >>> 0);
+          const rng = mulberry32(seed);
+          const { students, colleges } = buildSetup(rng);
+          const steps = deferredAcceptanceSteps(students, colleges);
+          const { frames, names } = buildFrames(students, colleges, steps);
+
+          FRAME_NAMES = names;
+          stepRange.max = String(Math.max(0, FRAME_NAMES.length - 1));
+
+          const xTickText = ["Pool"].concat(colleges.map((c) => `College ${c.usnw_ranking}`));
+          const xTickVals = xTickText.map((_, i) => i);
+
+          // Initial trace from first frame (or empty fallback)
+          const first = frames[0];
+          const initX = first ? first.data[0].x : new Array(NUM_STUDENTS).fill(0);
+          const initY = first ? first.data[0].y : new Array(NUM_STUDENTS).fill(0);
+          const initStatus = first ? first.data[0].customdata : new Array(NUM_STUDENTS).fill("pool");
+
+          const colors = {
+            accepted: "#2ca02c",
+            proposing: "#1f77b4",
+            rejected: "#d62728",
+            pool: "#7f7f7f"
+          };
+
+          const data = [{
+            type: "scatter",
+            mode: "markers",
+            x: initX,
+            y: initY,
+            marker: { size: 10, opacity: 0.9, color: initStatus.map((s) => colors[s]) },
+            customdata: initStatus,
+            hovertemplate: "<b>Student %{pointIndex}</b><br>Status: %{customdata}<extra></extra>"
+          }];
+
+          const layout = {
+            title: first ? first.layout.title : "Deferred Acceptance",
+            showlegend: false,
+            xaxis: { tickmode: "array", tickvals: xTickVals, ticktext: xTickText, range: [-0.5, xTickText.length - 0.5], fixedrange: true },
+            yaxis: { range: [-0.02, 1.02], showticklabels: false, fixedrange: true },
+            margin: { t: 60, r: 20, b: 40, l: 40 }
+          };
+
+          await window.Plotly.newPlot(gd, data, layout, { displayModeBar: true, responsive: true });
+          await window.Plotly.addFrames(gd, frames);
+          await animateToIndex(0, 0, 0);
+        }
+
+        function playLoop() {
+          if (isPlaying) return;
+          isPlaying = true;
+
+          // Drive the animation off a timer rather than awaiting Plotly's promise.
+          // In some Plotly builds the returned promise resolves immediately (queuing animations),
+          // which makes a tight async loop race to the end.
+          const tick = () => {
+            if (!isPlaying) return;
+            if (currentIndex >= FRAME_NAMES.length - 1) {
+              isPlaying = false;
+              return;
+            }
+
+            const next = currentIndex + 1;
+            const speedMs = getSpeedMs();
+
+            // Treat speed as time spent moving (transition). No extra pause by default.
+            const transitionMs = speedMs;
+            const frameMs = 0;
+
+            void animateToIndex(next, transitionMs, frameMs);
+            setTimeout(tick, Math.max(0, speedMs));
+          };
+
+          tick();
+        }
+
+        function pause() {
+          isPlaying = false;
+        }
+
+        async function restart() {
+          // Full restart: regenerate the randomized setup AND reset animation.
+          isPlaying = false;
+          await renderNewSimulation();
+        }
+
+        // Slider: jump immediately to a step
+        stepRange.addEventListener("input", async () => {
+          const i = clampInt(stepRange.value, 0, FRAME_NAMES.length - 1);
+          isPlaying = false;
+          await animateToIndex(i, 0, 0);
+        });
+
+        playBtn.addEventListener("click", () => { void playLoop(); });
+        pauseBtn.addEventListener("click", pause);
+        restartBtn.addEventListener("click", () => { void restart(); });
+
+        // Initialize once plotly.js is ready.
+        const t = setInterval(() => {
+          if (window.Plotly) {
+            clearInterval(t);
+            void renderNewSimulation();
+          }
+        }, 50);
+      })();
+    </script>
+  </body>
+</html>
+
+
